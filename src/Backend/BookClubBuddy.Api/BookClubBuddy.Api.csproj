@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BookClubBuddy.Application\BookClubBuddy.Application.csproj" />
+    <ProjectReference Include="..\BookClubBuddy.Agent\BookClubBuddy.Agent.csproj" />
+    <ProjectReference Include="..\BookClubBuddy.RAG\BookClubBuddy.RAG.csproj" />
+    <ProjectReference Include="..\BookClubBuddy.Infrastructure\BookClubBuddy.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

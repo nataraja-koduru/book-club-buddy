@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Backend/">
+    <Project Path="src/Backend/BookClubBuddy.Agent/BookClubBuddy.Agent.csproj" />
+    <Project Path="src/Backend/BookClubBuddy.Api/BookClubBuddy.Api.csproj" />
+    <Project Path="src/Backend/BookClubBuddy.Application/BookClubBuddy.Application.csproj" />
+    <Project Path="src/Backend/BookClubBuddy.Domain/BookClubBuddy.Domain.csproj" />
+    <Project Path="src/Backend/BookClubBuddy.Infrastructure/BookClubBuddy.Infrastructure.csproj" />
+    <Project Path="src/Backend/BookClubBuddy.RAG/BookClubBuddy.RAG.csproj" />
+  </Folder>
+  <Folder Name="/src/Console/">
+    <Project Path="src/Console/BookClubBuddy.Chat.Console/BookClubBuddy.Chat.Console.csproj" />
+    <Project Path="src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.Ingestion.Console.csproj" />
+  </Folder>
+</Solution>

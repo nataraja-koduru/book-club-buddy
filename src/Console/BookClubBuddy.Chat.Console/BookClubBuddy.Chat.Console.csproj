@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Backend\BookClubBuddy.Application\BookClubBuddy.Application.csproj" />
+    <ProjectReference Include="..\..\Backend\BookClubBuddy.Agent\BookClubBuddy.Agent.csproj" />
+    <ProjectReference Include="..\..\Backend\BookClubBuddy.RAG\BookClubBuddy.RAG.csproj" />
+    <ProjectReference Include="..\..\Backend\BookClubBuddy.Infrastructure\BookClubBuddy.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
