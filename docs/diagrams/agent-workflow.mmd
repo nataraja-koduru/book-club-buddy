@@ -1,0 +1,14 @@
+flowchart TD
+    A[User message] --> B[Request validation and rate limit]
+    B --> C[Input safety]
+    C -->|Rejected| X[Safe rejection]
+    C -->|Allowed| D[Agent orchestrator]
+    D --> E{Need retrieval or tool?}
+    E -->|Yes| F[Authorized tool / RAG retrieval]
+    E -->|No| G[Compose model request]
+    F --> G
+    G --> H[System prompt + bounded history + evidence + user message]
+    H --> I[Chat model]
+    I --> J[Output safety and citation validation]
+    J -->|Rejected| K[Safe fallback]
+    J -->|Allowed| L[Answer + sources]

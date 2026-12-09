@@ -1,0 +1,27 @@
+flowchart TB
+    subgraph Laptop[Developer laptop]
+        Browser[Browser]
+        React[React / Vite]
+        API[ASP.NET Core API process]
+        Agent[Agent module]
+        RAG[RAG module]
+        ChatConsole[Chat console]
+        IngestConsole[Ingestion console]
+        Ollama[Ollama local service]
+        SQLite[(SQLite optional)]
+    end
+
+    subgraph Docker[Local Docker infrastructure]
+        Qdrant[(Qdrant)]
+    end
+
+    Browser --> React
+    React --> API
+    API --> Agent
+    API --> RAG
+    Agent --> Ollama
+    RAG --> Ollama
+    RAG --> Qdrant
+    ChatConsole --> Agent
+    IngestConsole --> RAG
+    API --> SQLite

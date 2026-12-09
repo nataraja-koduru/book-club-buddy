@@ -1,0 +1,11 @@
+flowchart TD
+    A[Source book] --> B[Register source and book metadata]
+    B --> C[Extract text and structure]
+    C --> D[Normalize]
+    D --> E[Detect chapters and sections]
+    E --> F[Structure-aware chunking]
+    F --> G[Attach metadata and content hash]
+    G --> H[Generate embeddings]
+    H --> I[Upsert vectors and payload]
+    I --> J[Validate counts and sample retrieval]
+    J --> K[Ingestion report]
