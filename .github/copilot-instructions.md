@@ -34,6 +34,11 @@ Keep these as logical modules in one deployable API process. Do not create separ
 
 The runtime request path is: API validation and anonymous-session/rate-limit handling -> input safety -> agent orchestration -> RAG retrieval -> provider chat completion -> output safety -> cited response.
 
+## MCP servers
+
+- Use Playwright MCP for browser-based validation of the React application when it exists, especially catalog selection, chat loading/error states, source citation rendering, and responsive or accessible interactions. Keep browser automation focused on user-visible acceptance flows rather than duplicating unit or API coverage.
+- Use GitHub MCP for repository issues, pull requests, branches, commits, Actions runs, and workflow/job context. Prefer narrow searches and existing pull request or issue references instead of broad repository scans.
+
 ## Provider and configuration boundaries
 
 Keep chat completion, embeddings, vector search, content safety, relational persistence, and blob/document storage behind independent interfaces and typed options.
