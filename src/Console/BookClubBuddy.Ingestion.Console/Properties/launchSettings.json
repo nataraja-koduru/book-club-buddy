@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "BookClubBuddy.Ingestion.Console": {
+      "commandName": "Project",
+      "commandLineArgs": "ingest \"C:\\GitDpt\\Repos\\BookClub\\samples\\books\\pg64317.txt\" --book-id  pg64317 --title \"The Great Gatsby\" --author \"F. Scott Fitzgerald\" --dry-run"
+    }
+  }
+}

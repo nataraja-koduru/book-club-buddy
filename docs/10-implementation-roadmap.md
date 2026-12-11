@@ -170,3 +170,10 @@ Acceptance:
 - Relevant telemetry is present.
 - Known limitations are recorded.
 - The feature can be demonstrated end-to-end.
+
+## Current implementation status
+
+- The solution includes the initial local ingestion vertical slice for TXT and Markdown, using the existing ingestion console, RAG, Application, Domain, and Infrastructure projects. PDF remains out of scope for this first implementation.
+- TXT/Markdown extraction, normalization, structure-aware chunking, Ollama embeddings, Qdrant `book_chunks` storage, deterministic generation IDs, and stage/commit/cleanup behavior are implemented.
+- RAG unit tests run without external services. Qdrant integration tests are present but require a running Docker Engine; completing a real Qdrant/Ollama end-to-end smoke test remains environment-dependent.
+- Retrieval, API health checks, chat, React, and Azure provider implementations remain future milestones.

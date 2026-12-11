@@ -2,6 +2,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BookClubBuddy.Application\BookClubBuddy.Application.csproj" />
+    <ProjectReference Include="..\BookClubBuddy.Domain\BookClubBuddy.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Markdig" Version="1.6.0" />
   </ItemGroup>
 
   <PropertyGroup>

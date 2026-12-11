@@ -1,0 +1,184 @@
+classDiagram
+    direction LR
+
+    namespace Domain_BookClubBuddy_Domain {
+        class BookType {
+            <<enumeration>>
+            Fiction
+            Nonfiction
+        }
+        class BookMetadata {
+            +string BookId
+            +string Title
+            +string Author
+            +string Genre
+            +BookType BookType
+        }
+        class BookDocument {
+            +BookMetadata Metadata
+            +string SourcePath
+            +string SourceHash
+            +IReadOnlyList~DocumentSection~ Sections
+        }
+        class DocumentSection {
+            +string ChapterId
+            +string ChapterTitle
+            +string SectionTitle
+            +int PageStart
+            +int PageEnd
+            +string Text
+        }
+        class BookChunk {
+            +BookMetadata Book
+            +string ChunkId
+            +int ChunkIndex
+            +string Text
+            +string ContentHash
+            +string ChapterId
+            +string ChapterTitle
+            +string SectionTitle
+            +int PageStart
+            +int PageEnd
+        }
+        BookDocument --> BookMetadata
+        BookDocument *-- DocumentSection
+        BookChunk --> BookMetadata
+    }
+
+    namespace Application_BookClubBuddy_Application {
+        class IngestBookRequest {
+            +string SourcePath
+            +BookMetadata Metadata
+            +bool DryRun
+        }
+        class IngestBookResult {
+            +IngestStatus Status
+            +int ChunkCount
+            +int EmbeddedCount
+            +string GenerationId
+            +TimeSpan Elapsed
+        }
+        class IIngestBook {
+            <<interface>>
+            +ExecuteAsync(request, cancellationToken) Task~IngestBookResult~
+        }
+        class IBookDocumentReader {
+            <<interface>>
+            +ReadAsync(path, metadata, cancellationToken) Task~BookDocument~
+        }
+        class IChunker {
+            <<interface>>
+            +Chunk(document, options, cancellationToken) IReadOnlyList~BookChunk~
+        }
+        class ChunkingOptions {
+            +int TargetTokens
+            +int OverlapTokens
+        }
+        class IEmbeddingGenerator {
+            <<interface>>
+            +GetModelIdentityAsync(cancellationToken) Task~EmbeddingModelIdentity~
+            +GenerateAsync(text, cancellationToken) Task~GeneratedEmbedding~
+        }
+        class EmbeddingModelIdentity {
+            +string Model
+            +string Version
+        }
+        class IBookChunkStore {
+            <<interface>>
+            +GetActiveGenerationFingerprintAsync(bookId, cancellationToken) Task~string~
+            +StageBatchAsync(bookId, generationId, fingerprint, batch, cancellationToken) Task
+            +CommitGenerationAsync(bookId, generationId, cancellationToken) Task
+            +AbandonGenerationAsync(bookId, generationId, cancellationToken) Task
+        }
+        class GeneratedEmbedding {
+            +ReadOnlyMemory~float~ Vector
+            +string Model
+            +string Version
+        }
+        class EmbeddedBookChunk {
+            +BookChunk Chunk
+            +GeneratedEmbedding Embedding
+        }
+        IIngestBook ..> IngestBookRequest
+        IIngestBook ..> IngestBookResult
+        IBookDocumentReader ..> BookDocument
+        IChunker ..> BookChunk
+        IChunker ..> ChunkingOptions
+        IEmbeddingGenerator ..> GeneratedEmbedding
+        IEmbeddingGenerator ..> EmbeddingModelIdentity
+        IBookChunkStore ..> EmbeddedBookChunk
+    }
+
+    namespace RAG_BookClubBuddy_RAG {
+        class BookIngestionService {
+            -IBookDocumentReader reader
+            -IChunker chunker
+            -IEmbeddingGenerator embeddings
+            -IBookChunkStore store
+            +ExecuteAsync(request, cancellationToken) Task~IngestBookResult~
+        }
+        class TextBookDocumentReader {
+            +ReadAsync(path, metadata, cancellationToken) Task~BookDocument~
+        }
+        class TextNormalizer {
+            +Normalize(text) string
+        }
+        class StructureAwareChunker {
+            +Chunk(document, options, cancellationToken) IReadOnlyList~BookChunk~
+        }
+        class IngestionFingerprint {
+            +Create(document, options, model, version) string
+        }
+        BookIngestionService ..|> IIngestBook
+        TextBookDocumentReader ..|> IBookDocumentReader
+        StructureAwareChunker ..|> IChunker
+        BookIngestionService --> TextBookDocumentReader
+        BookIngestionService --> TextNormalizer
+        BookIngestionService --> StructureAwareChunker
+        BookIngestionService --> IngestionFingerprint
+        BookIngestionService --> IEmbeddingGenerator
+        BookIngestionService --> IBookChunkStore
+    }
+
+    namespace Infrastructure_BookClubBuddy_Infrastructure {
+        class OllamaEmbeddingGenerator {
+            -IOllamaApiClient client
+            +GetModelIdentityAsync(cancellationToken) Task~EmbeddingModelIdentity~
+            +GenerateAsync(text, cancellationToken) Task~GeneratedEmbedding~
+        }
+        class QdrantBookChunkStore {
+            -QdrantClient client
+            +GetActiveGenerationFingerprintAsync(bookId, cancellationToken) Task~string~
+            +StageBatchAsync(bookId, generationId, fingerprint, batch, cancellationToken) Task
+            +CommitGenerationAsync(bookId, generationId, cancellationToken) Task
+            +AbandonGenerationAsync(bookId, generationId, cancellationToken) Task
+        }
+        class OllamaOptions {
+            +Uri BaseUrl
+            +string EmbeddingModel
+            +int TimeoutSeconds
+        }
+        class QdrantOptions {
+            +Uri Endpoint
+            +string CollectionName
+        }
+        OllamaEmbeddingGenerator ..|> IEmbeddingGenerator
+        QdrantBookChunkStore ..|> IBookChunkStore
+        OllamaEmbeddingGenerator --> OllamaOptions
+        QdrantBookChunkStore --> QdrantOptions
+    }
+
+    namespace Console_BookClubBuddy_Ingestion_Console {
+        class Program {
+            +Main(args) Task~int~
+        }
+        class IngestCommand {
+            +Create(execute) Command
+        }
+        Program --> IngestCommand
+        Program --> IIngestBook
+        IngestCommand ..> IngestBookRequest
+    }
+
+    note for BookIngestionService "Implementation in BookClubBuddy.RAG; depends on Application ports, not provider SDKs."
+    note for QdrantBookChunkStore "Writes one point per chunk to the configured collection (default book_chunks)."

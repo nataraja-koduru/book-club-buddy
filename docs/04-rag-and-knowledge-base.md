@@ -8,12 +8,7 @@ RAG should be a separate module from agent orchestration. The agent decides when
 
 ## Initial ingestion formats
 
-Start with:
-- PDF (including text-based PDFs; scanned PDFs require OCR).
-- TXT.
-- Markdown.
-
-Add EPUB after the basic pipeline is stable and after validating parser behavior and licensing considerations.
+The first implemented local pipeline supports TXT and Markdown (`.txt`, `.md`, and `.markdown`). PDF (including text-based PDFs; scanned PDFs require OCR) and EPUB remain future extraction work; do not infer page numbers from plain-text or Markdown files.
 
 ## Ingestion pipeline
 
@@ -94,13 +89,19 @@ Chat model changes do not normally require re-embedding the corpus.
 
 ## Ingestion idempotency and versioning
 
-Use deterministic IDs or a stable mapping based on `book_id`, content version, and chunk identity. Track:
-- Source content hash.
-- Extraction/chunking version.
-- Embedding model and version.
-- Ingestion timestamp and status.
+The local ingestion console uses deterministic chunk/point identities and a generation fingerprint based on source content, book metadata, chunking settings/version, and embedding model identity. It stages point batches in Qdrant's `book_chunks` collection and activates the generation only after all chunks have been written. Repeating an unchanged ingestion skips embedding and upsert work; changes produce a new generation and remove superseded points after commit.
 
-When content or chunking rules change, determine whether affected chunks should be deleted and rebuilt. Avoid leaving stale chunks in the index.
+Failures during embedding or staging remove the staged generation and retain the prior active generation when cleanup succeeds. Qdrant does not provide a transaction across activation and deletion: if the commit request fails, its outcome can be ambiguous, so retry ingestion to reconcile the deterministic generation. Do not treat this multi-operation workflow as a transactional swap.
+
+The generation fingerprint encodes the source hash, metadata, chunking version/settings, and embedding model identity. Qdrant payloads also store the chunk content hash, generation ID/fingerprint/state, embedding model/version, and commit timestamp.
+
+The current TXT/Markdown reader records no page locations because these formats do not provide dependable page positions. Markdown headings are parsed structurally; TXT recognizes conservative `Chapter`/`Part` headings and otherwise retains paragraph boundaries. The chunker uses a configurable word-based token estimate (default target 600, overlap 75); those values are starting points, not exact tokenizer counts.
+
+When content or chunking rules change, replace the book generation rather than mixing stale chunks into the active set.
+
+## Local implementation and tests
+
+`BookClubBuddy.Ingestion.Console` composes the reader, chunker, Ollama embedding adapter, and Qdrant store without depending on the Agent or Web API. `--dry-run` reports chunk counts without provider calls. RAG unit tests use fakes; Qdrant adapter tests use an isolated Testcontainers instance and fixed vectors. See [Local development](08-local-development.md) for setup and commands.
 
 ## Evaluation
 

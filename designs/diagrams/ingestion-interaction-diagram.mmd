@@ -1,0 +1,64 @@
+sequenceDiagram
+    actor Operator
+    participant CLI as IngestCommand<br/>Ingestion.Console
+    participant Ingest as BookIngestionService<br/>RAG
+    participant Reader as TextBookDocumentReader<br/>RAG
+    participant Normalizer as TextNormalizer<br/>RAG
+    participant Chunker as StructureAwareChunker<br/>RAG
+    participant Store as QdrantBookChunkStore<br/>Infrastructure
+    participant Embedder as OllamaEmbeddingGenerator<br/>Infrastructure
+    participant Qdrant as Qdrant book_chunks
+    participant Ollama as Local Ollama
+
+    Operator->>CLI: ingest path + book metadata
+    CLI->>CLI: validate args and typed options
+    CLI->>Ingest: ExecuteAsync(request, cancellationToken)
+    Ingest->>Reader: ReadAsync(path, metadata, ct)
+    Reader->>Reader: validate extension, decode, parse sections
+    Reader->>Normalizer: Normalize(source text)
+    Normalizer-->>Reader: normalized section text
+    Reader-->>Ingest: BookDocument + source hash
+    Ingest->>Chunker: Chunk(document, options, ct)
+    Chunker-->>Ingest: stable chunks + chunk hashes
+    Ingest->>Ingest: compute generation fingerprint
+    Ingest->>Store: GetActiveGenerationFingerprintAsync(bookId, ct)
+    Store->>Qdrant: read committed generation metadata
+    Qdrant-->>Store: active fingerprint or none
+    Store-->>Ingest: active fingerprint
+
+    alt unchanged source, metadata, chunker and model
+        Ingest->>Store: CommitGenerationAsync(existing generation)
+        Store->>Qdrant: keep current generation active and delete superseded points
+        Store-->>Ingest: reconciliation complete
+        Ingest-->>CLI: IngestBookResult(Unchanged)
+        CLI-->>Operator: unchanged; no duplicate points written
+    else new or changed generation
+        loop bounded batches of chunks
+            Ingest->>Embedder: GenerateAsync(chunk text, ct)
+            Embedder->>Ollama: embedding request(model, text)
+            Ollama-->>Embedder: vector + model identity
+            Embedder-->>Ingest: GeneratedEmbedding
+            Ingest->>Store: StageBatchAsync(bookId, generationId, fingerprint, batch, ct)
+            Store->>Qdrant: upsert deterministic IDs + staging payloads
+            Qdrant-->>Store: write acknowledged
+            Store-->>Ingest: batch staged
+        end
+        Ingest->>Store: CommitGenerationAsync(bookId, generationId, ct)
+        Store->>Qdrant: mark complete generation committed
+        Store->>Qdrant: remove superseded generations for this book
+        Qdrant-->>Store: commit/cleanup acknowledged
+        Store-->>Ingest: committed
+        Ingest-->>CLI: IngestBookResult(Ingested)
+        CLI-->>Operator: chunks embedded, generation committed, summary
+    end
+
+    alt embedding, Qdrant write or cancellation failure before commit
+        Ingest->>Store: AbandonGenerationAsync(bookId, generationId, cleanup token)
+        Store->>Qdrant: delete staged generation points only
+        Qdrant-->>Store: staged cleanup result
+        Store-->>Ingest: prior committed generation retained
+        Ingest-->>CLI: explicit failure/cancellation
+        CLI-->>Operator: nonzero exit; error summary, no book text logged
+    end
+
+    Note over Ingest,Qdrant: A failed commit request can have an ambiguous outcome; retry with the same deterministic generation to finish cleanup.

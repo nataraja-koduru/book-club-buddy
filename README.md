@@ -20,6 +20,7 @@ The repository is intended to be both a working software project and a portfolio
 | [Azure deployment](docs/09-azure-deployment.md) | Cloud topology, configuration, security, and deployment |
 | [Implementation roadmap](docs/10-implementation-roadmap.md) | Milestones, dependencies, and acceptance criteria |
 | [Architecture decisions](docs/11-architecture-decisions.md) | Important decisions and their rationale |
+| [Local ingestion low-level design](designs/12-low-level-design.md) | Implemented TXT/Markdown ingestion pipeline and contracts |
 
 ## Architecture at a glance
 
@@ -43,10 +44,21 @@ Ollama is a **developer-laptop-only** option. It is not deployed to Azure. The A
 3. Follow [Local development](docs/08-local-development.md).
 4. Implement the first milestones in the [roadmap](docs/10-implementation-roadmap.md).
 
+### Run the local ingestion console
+
+The first ingestion implementation supports `.txt`, `.md`, and `.markdown` files. Start Qdrant with `docker compose up -d qdrant`, install Ollama, and pull an embedding model (for example, `ollama pull nomic-embed-text`). Then run:
+
+```powershell
+$env:Ollama__EmbeddingModel = "nomic-embed-text"
+dotnet run --project src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.Ingestion.Console.csproj -- ingest "C:\Books\example.md" --book-id example-book --title "Example Book" --author "Example Author" --genre History --book-type nonfiction
+```
+
+Add `--dry-run` to read and chunk the source without generating embeddings or writing to Qdrant. See [Local development](docs/08-local-development.md) for configuration and test commands.
+
 ## Documentation conventions
 
 These documents describe the intended baseline architecture, not immutable requirements. Update them through normal Git commits or pull requests as implementation decisions evolve. Record consequential changes in `docs/11-architecture-decisions.md`.
 
 ## Status
 
-Architecture and implementation plan: **initial baseline**. Specific SDK versions, Azure service availability, pricing, quotas, and framework APIs should be verified when implementation begins.
+The first local ingestion slice is implemented for TXT and Markdown. PDF extraction, retrieval, chat, and cloud providers remain future work. Verify service availability, pricing, quotas, and provider compatibility before adding cloud implementations.

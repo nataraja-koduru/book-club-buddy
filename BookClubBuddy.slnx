@@ -12,4 +12,8 @@
     <Project Path="src/Console/BookClubBuddy.Chat.Console/BookClubBuddy.Chat.Console.csproj" />
     <Project Path="src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.Ingestion.Console.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BookClubBuddy.Infrastructure.Tests/BookClubBuddy.Infrastructure.Tests.csproj" />
+    <Project Path="tests/BookClubBuddy.RAG.Tests/BookClubBuddy.RAG.Tests.csproj" />
+  </Folder>
 </Solution>

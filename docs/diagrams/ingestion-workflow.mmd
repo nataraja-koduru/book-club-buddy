@@ -1,11 +1,18 @@
 flowchart TD
-    A[Source book] --> B[Register source and book metadata]
-    B --> C[Extract text and structure]
-    C --> D[Normalize]
-    D --> E[Detect chapters and sections]
-    E --> F[Structure-aware chunking]
-    F --> G[Attach metadata and content hash]
-    G --> H[Generate embeddings]
-    H --> I[Upsert vectors and payload]
-    I --> J[Validate counts and sample retrieval]
-    J --> K[Ingestion report]
+    A[TXT or Markdown file] --> B[CLI validates path and book metadata]
+    B --> C[Read UTF-8 and normalize text]
+    C --> D[Parse Markdown headings or TXT Chapter/Part headings]
+    D --> E[Structure-aware chunking and stable chunk hashes]
+    E --> F{Dry run?}
+    F -- Yes --> G[Report chunk count and exit]
+    F -- No --> H[Read Ollama model identity]
+    H --> I[Compute generation fingerprint]
+    I --> J{Fingerprint already active?}
+    J -- Yes --> K[Reconcile old generations and report unchanged]
+    J -- No --> L[Generate embeddings in bounded batches]
+    L --> M[Upsert deterministic Qdrant points as staged]
+    M --> N{All batches staged?}
+    N -- No --> O[Delete staged generation and report failure]
+    N -- Yes --> P[Mark generation active]
+    P --> Q[Delete superseded generations]
+    Q --> R[Report committed chunk counts]

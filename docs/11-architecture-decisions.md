@@ -92,6 +92,16 @@ This document records the current baseline decisions. Add dated entries when a d
 
 **Consequences:** Add rate limits, request/token budgets, session isolation, and restricted admin/ingestion endpoints.
 
+## ADR-010 — Keep first book ingestion local and independently runnable
+
+**Status:** Accepted
+
+**Decision:** Implement the first ingestion slice as a separate console application using the existing RAG, Application, Domain, and Infrastructure projects. Support TXT and Markdown first; use local Ollama for embeddings and Qdrant's `book_chunks` collection for vectors and payloads. Stage a deterministic generation before activating it, and keep ingestion out of the Agent and Web API.
+
+**Rationale:** A focused local workflow validates extraction, chunking, embeddings, and vector persistence without coupling those concerns to chat or deployment infrastructure. TXT/Markdown are practical first formats and do not provide reliable page boundaries.
+
+**Consequences:** PDF, retrieval, and cloud providers remain later work. Qdrant does not provide a transaction spanning generation activation and removal of old points, so the adapter uses deterministic IDs and retryable cleanup rather than claiming fully atomic replacement. RAG unit tests use fakes; Qdrant integration tests use Testcontainers.
+
 ## Open decisions
 
 - Exact .NET target framework and package versions at implementation start.

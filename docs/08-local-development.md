@@ -10,7 +10,7 @@ Develop and debug the application on a Windows developer laptop before deploying
 - ASP.NET Core API: local process.
 - Agent and RAG modules: loaded in the API process.
 - Qdrant: local Docker container.
-- Ollama: local laptop process or local container.
+- Ollama: local process on the developer laptop.
 - SQLite: local file if relational persistence is needed.
 - Console ingestion and chat applications: local processes.
 
@@ -33,25 +33,13 @@ Confirm exact SDK and package versions at project bootstrap and record them in r
 
 ### Qdrant
 
-Run Qdrant using the official container image and documented ports. Keep data in a named Docker volume so collection data survives container restarts. Do not expose the service publicly.
+Run the pinned local Qdrant service from the repository root:
 
-Illustrative local Docker Compose service:
-
-```yaml
-services:
-  qdrant:
-    image: qdrant/qdrant:latest
-    ports:
-      - "6333:6333"
-      - "6334:6334"
-    volumes:
-      - qdrant_data:/qdrant/storage
-
-volumes:
-  qdrant_data:
+```powershell
+docker compose up -d qdrant
 ```
 
-For repeatable environments, pin a tested Qdrant image version rather than using `latest` in the committed production-like configuration.
+The committed `compose.yaml` pins Qdrant and binds REST (`6333`) and gRPC (`6334`) to localhost only. A named volume keeps collection data across container restarts. The ingestion console uses `http://localhost:6334` for Qdrant; `http://localhost:6333` is available for health checks and inspection.
 
 ### Ollama
 
@@ -60,10 +48,9 @@ Install Ollama locally and pull model(s) appropriate for the laptop's RAM/VRAM a
 Typical workflow:
 1. Install Ollama.
 2. Start the local Ollama service.
-3. Pull a chat model compatible with the available hardware.
-4. Pull an embedding model.
-5. Configure the application to use the local Ollama endpoint.
-6. Run a short chat and embedding smoke test.
+3. Pull an embedding model compatible with the available hardware, for example `ollama pull nomic-embed-text`.
+4. Configure `Ollama:EmbeddingModel` to the installed model name.
+5. Run ingestion and verify embeddings are generated.
 
 ### Frontend and backend
 
@@ -75,23 +62,42 @@ Typical workflow:
 
 ## Example local configuration
 
-Illustrative `appsettings.Development.json`:
+The ingestion console's `appsettings.json` contains local defaults:
 
 ```json
 {
-  "AI": {
-    "ChatProvider": "Ollama",
-    "EmbeddingProvider": "Ollama"
+  "Ollama": {
+    "BaseUrl": "http://localhost:11434",
+    "EmbeddingModel": "nomic-embed-text",
+    "TimeoutSeconds": 120
   },
-  "VectorStore": {
-    "Provider": "Qdrant",
-    "Endpoint": "http://localhost:6333",
+  "Qdrant": {
+    "Endpoint": "http://localhost:6334",
     "CollectionName": "book_chunks"
+  },
+  "Ingestion": {
+    "TargetTokens": 600,
+    "OverlapTokens": 75,
+    "UpsertBatchSize": 16
   }
 }
 ```
 
-Keep actual model names, optional credentials, and machine-specific endpoints in configuration or user secrets as appropriate. Never commit secrets.
+These settings are bound to validated options. Override them with standard .NET environment variables (for example `$env:Ollama__EmbeddingModel = "your-installed-model"`). No credentials are required for the local endpoints.
+
+### Ingest a book
+
+From the repository root, after starting Qdrant and Ollama:
+
+```powershell
+docker compose up -d qdrant
+ollama pull nomic-embed-text
+$env:Ollama__EmbeddingModel = "nomic-embed-text"
+dotnet run --project src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.Ingestion.Console.csproj -- --help
+dotnet run --project src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.Ingestion.Console.csproj -- ingest "C:\Books\example.md" --book-id example-book --title "Example Book" --author "Example Author" --genre History --book-type nonfiction
+```
+
+The command requires `--book-id`, `--title`, and `--author`; `--genre` and `--book-type fiction|nonfiction` are optional. `--dry-run` reads, normalizes, and chunks the file without calling Ollama or Qdrant. Supported extensions are `.txt`, `.md`, and `.markdown`. An unchanged source/metadata/chunking/model generation is skipped. Ctrl+C cancels the run; failures during staging clean up staged points while preserving the previous active generation when cleanup succeeds.
 
 ## Debugging strategy
 
@@ -108,9 +114,19 @@ This sequence isolates failures and avoids debugging frontend, orchestration, re
 
 - Qdrant health endpoint responds.
 - Ollama responds and the selected models are available.
-- API health endpoint responds.
-- Embedding generation returns the expected vector shape.
-- A sample book can be ingested idempotently.
-- A query retrieves expected chunks.
-- Console chat returns a grounded answer with source metadata.
-- Input and output safety paths execute.
+- A dry-run reports chunks without requiring a live provider request.
+- A sample book can be ingested and re-ingested without duplicate points.
+- Qdrant collection dimensions and stored payload fields match the chosen embedding and book metadata.
+- A query retrieves expected chunks (once retrieval is implemented).
+
+Console chat, retrieval, and safety smoke tests are future work because those capabilities are not implemented yet.
+
+## Build and tests
+
+```powershell
+dotnet build BookClubBuddy.slnx --nologo
+dotnet test BookClubBuddy.slnx --filter "TestCategory!=Integration" --nologo
+dotnet test tests/BookClubBuddy.Infrastructure.Tests/BookClubBuddy.Infrastructure.Tests.csproj --filter "TestCategory=Integration" --nologo
+```
+
+The RAG unit tests do not require local services. Infrastructure integration tests require Docker Desktop with its engine running; Ollama is not used by these automated tests.

@@ -62,19 +62,27 @@ Illustrative payload:
   "text": "Text of the indexed passage...",
   "content_hash": "sha256:...",
   "embedding_model": "configured-embedding-model",
-  "embedding_version": "v1"
+  "embedding_version": "model-digest",
+  "generation_id": "sha256-generation-id",
+  "generation_fingerprint": "sha256-generation-fingerprint",
+  "generation_state": "active",
+  "committed_at": "2025-01-01T00:00:00.0000000+00:00"
 }
 ```
 
-This is an illustrative shape. Confirm Qdrant payload types, indexing, vector dimensions, distance metric, and client API when implementing.
+The local TXT/Markdown ingestion adapter writes these fields to the `book_chunks` collection; optional metadata such as `genre`, `book_type`, chapter/section, and page bounds is omitted when unavailable. The adapter uses the Ollama model name and digest for `embedding_model` / `embedding_version`. `generation_state` is `staged` while batches are being written and becomes `active` at commit. `committed_at` is set during commit. The current reader does not invent page metadata.
 
 ## Vector index configuration
 
 - Choose vector dimensions from the actual embedding model; do not hardcode an assumed dimension.
 - Use a distance metric supported and recommended by the embedding model/provider.
-- Add payload indexes for frequently filtered fields such as `book_id`, `author`, `genre`, and `book_type`.
+- Add payload indexes for frequently filtered fields such as `book_id`, `author`, `genre`, and `book_type` when retrieval is implemented; the initial ingestion adapter does not create these indexes yet.
 - Keep chunk text in payload if the application needs to return retrieved text directly from Qdrant.
 - Consider storing source offsets or page ranges for traceability.
+
+Collection vector size is obtained from the first generated embedding and checked against any existing collection. The initial distance metric is cosine. Reusing an existing collection with a different vector size fails explicitly.
+
+Generation writes are idempotent through deterministic point IDs. The adapter stages all points before commit, then marks the new generation active and deletes superseded generations. Qdrant does not provide a transaction across these operations; a failed commit call may have an ambiguous outcome. Retrying the same ingestion reuses the generation's deterministic point IDs and can finish cleanup.
 
 ## Azure AI Search alternative
 
