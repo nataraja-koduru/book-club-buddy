@@ -102,6 +102,16 @@ This document records the current baseline decisions. Add dated entries when a d
 
 **Consequences:** PDF, retrieval, and cloud providers remain later work. Qdrant does not provide a transaction spanning generation activation and removal of old points, so the adapter uses deterministic IDs and retryable cleanup rather than claiming fully atomic replacement. RAG unit tests use fakes; Qdrant integration tests use Testcontainers.
 
+## ADR-011 — Persist expected ingestion state and reconcile against Qdrant
+
+**Status:** Accepted
+
+**Decision:** Write a versioned local JSON manifest for every ingest, dry-run, and reconciliation run. The manifest contains the expected chunk set and source metadata, but no chunk text or vectors. Provide read-only reconciliation by default and require `--apply` to repair Qdrant. Persist 0-based, end-exclusive UTF-16 source offsets (excluding a decoded UTF-8 BOM) in chunk metadata and manifests.
+
+**Rationale:** A matching generation fingerprint alone cannot detect missing, altered, or unexpected vector points. A manifest makes the expected state inspectable and leaves a run record without introducing a relational database or duplicating copyrighted book text.
+
+**Consequences:** Qdrant point listing must paginate by book, compare chunk hashes/metadata/model identity, and verify after repair. Ingestion also checks stored state before returning `Unchanged`. Manifests default to a configurable Git-ignored local directory. Per-chunk debug logs report metadata only, after the corresponding Qdrant batch is acknowledged.
+
 ## Open decisions
 
 - Exact .NET target framework and package versions at implementation start.

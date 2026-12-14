@@ -7,7 +7,7 @@ namespace BookClubBuddy.RAG.Ingestion;
 
 public static class IngestionFingerprint
 {
-    public const string ChunkerVersion = "structure-aware-v1";
+    public const string ChunkerVersion = "structure-aware-v2-source-spans";
 
     public static string Create(
         BookDocument document,

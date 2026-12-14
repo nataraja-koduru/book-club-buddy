@@ -1,64 +1,82 @@
 sequenceDiagram
     actor Operator
-    participant CLI as IngestCommand<br/>Ingestion.Console
-    participant Ingest as BookIngestionService<br/>RAG
-    participant Reader as TextBookDocumentReader<br/>RAG
-    participant Normalizer as TextNormalizer<br/>RAG
-    participant Chunker as StructureAwareChunker<br/>RAG
-    participant Store as QdrantBookChunkStore<br/>Infrastructure
-    participant Embedder as OllamaEmbeddingGenerator<br/>Infrastructure
+    participant CLI as IngestCommand or ReconcileCommand
+    participant Ingest as BookIngestionService
+    participant Reader as TextBookDocumentReader
+    participant Chunker as StructureAwareChunker
+    participant Manifest as FileIngestionManifestStore
+    participant Store as QdrantBookChunkStore
+    participant Embedder as OllamaEmbeddingGenerator
     participant Qdrant as Qdrant book_chunks
     participant Ollama as Local Ollama
 
-    Operator->>CLI: ingest path + book metadata
-    CLI->>CLI: validate args and typed options
+    Operator->>CLI: ingest/reconcile path + book metadata
     CLI->>Ingest: ExecuteAsync(request, cancellationToken)
+    Ingest->>Manifest: Save Started manifest
     Ingest->>Reader: ReadAsync(path, metadata, ct)
-    Reader->>Reader: validate extension, decode, parse sections
-    Reader->>Normalizer: Normalize(source text)
-    Normalizer-->>Reader: normalized section text
-    Reader-->>Ingest: BookDocument + source hash
+    Reader->>Reader: Decode UTF-8 and normalize with source map
+    Reader-->>Ingest: BookDocument + source statistics and spans
     Ingest->>Chunker: Chunk(document, options, ct)
-    Chunker-->>Ingest: stable chunks + chunk hashes
-    Ingest->>Ingest: compute generation fingerprint
-    Ingest->>Store: GetActiveGenerationFingerprintAsync(bookId, ct)
-    Store->>Qdrant: read committed generation metadata
-    Qdrant-->>Store: active fingerprint or none
-    Store-->>Ingest: active fingerprint
+    Chunker-->>Ingest: stable chunks + source offsets and hashes
+    Ingest->>Manifest: Save expected chunk set
 
-    alt unchanged source, metadata, chunker and model
-        Ingest->>Store: CommitGenerationAsync(existing generation)
-        Store->>Qdrant: keep current generation active and delete superseded points
-        Store-->>Ingest: reconciliation complete
-        Ingest-->>CLI: IngestBookResult(Unchanged)
-        CLI-->>Operator: unchanged; no duplicate points written
-    else new or changed generation
-        loop bounded batches of chunks
-            Ingest->>Embedder: GenerateAsync(chunk text, ct)
-            Embedder->>Ollama: embedding request(model, text)
-            Ollama-->>Embedder: vector + model identity
-            Embedder-->>Ingest: GeneratedEmbedding
-            Ingest->>Store: StageBatchAsync(bookId, generationId, fingerprint, batch, ct)
-            Store->>Qdrant: upsert deterministic IDs + staging payloads
-            Qdrant-->>Store: write acknowledged
-            Store-->>Ingest: batch staged
+    alt dry run
+        Ingest->>Manifest: Save DryRun completion
+        Ingest-->>CLI: stats, expected chunks and manifest path
+        CLI-->>Operator: file size, character count, chunk headers/ranges
+    else ingest or reconcile
+        Ingest->>Embedder: GetModelIdentityAsync(ct)
+        Embedder->>Ollama: list installed model identity
+        Ollama-->>Embedder: model name and digest
+        Embedder-->>Ingest: EmbeddingModelIdentity
+        Ingest->>Store: GetBookChunksAsync(bookId, ct)
+        Store->>Qdrant: scroll all book points in pages
+        Qdrant-->>Store: payloads and next-page offsets
+        Store-->>Ingest: stored chunk state
+        Ingest->>Ingest: compare expected chunks and generation
+        Ingest->>Manifest: Save fingerprint and reconciliation report
+
+        alt report-only reconciliation
+            Ingest->>Manifest: Save Unchanged or DriftDetected
+            Ingest-->>CLI: comparison report
+            CLI-->>Operator: drift report; no Qdrant mutations
+        else complete expected generation
+            Ingest->>Store: CommitGenerationAsync(existing generation)
+            Store->>Qdrant: reconcile stale generations
+            Ingest->>Manifest: Save Unchanged
+            Ingest-->>CLI: verified unchanged result
+            CLI-->>Operator: expected chunks match Qdrant
+        else new generation or detected drift
+            loop chunks requiring embedding, in bounded batches
+                Ingest->>Embedder: GenerateAsync(chunk text, ct)
+                Embedder->>Ollama: embedding request
+                Ollama-->>Embedder: vector
+                Embedder-->>Ingest: GeneratedEmbedding
+                Ingest->>Store: StageBatchAsync(bookId, generationId, batch, ct)
+                Store->>Qdrant: upsert deterministic points as staged
+                Qdrant-->>Store: batch acknowledged
+                Store-->>Ingest: batch staged
+                Ingest->>Ingest: emit structured per-chunk debug events
+                Ingest->>Manifest: Save batch progress
+            end
+            Ingest->>Store: CommitGenerationAsync(bookId, generationId, ct)
+            Store->>Qdrant: activate expected generation and remove superseded points
+            Ingest->>Store: DeletePointsAsync(unexpected point IDs, ct)
+            Ingest->>Store: GetBookChunksAsync(bookId, ct)
+            Store->>Qdrant: verify stored set
+            Qdrant-->>Store: post-commit points
+            Store-->>Ingest: verified state
+            Ingest->>Manifest: Save Ingested or Reconciled completion
+            Ingest-->>CLI: result, original drift report and manifest path
+            CLI-->>Operator: repair status and chunk counts
         end
-        Ingest->>Store: CommitGenerationAsync(bookId, generationId, ct)
-        Store->>Qdrant: mark complete generation committed
-        Store->>Qdrant: remove superseded generations for this book
-        Qdrant-->>Store: commit/cleanup acknowledged
-        Store-->>Ingest: committed
-        Ingest-->>CLI: IngestBookResult(Ingested)
-        CLI-->>Operator: chunks embedded, generation committed, summary
     end
 
-    alt embedding, Qdrant write or cancellation failure before commit
-        Ingest->>Store: AbandonGenerationAsync(bookId, generationId, cleanup token)
-        Store->>Qdrant: delete staged generation points only
-        Qdrant-->>Store: staged cleanup result
-        Store-->>Ingest: prior committed generation retained
-        Ingest-->>CLI: explicit failure/cancellation
-        CLI-->>Operator: nonzero exit; error summary, no book text logged
+    alt failure or cancellation before commit attempt
+        Ingest->>Store: AbandonGenerationAsync(cleanup token)
+        Store->>Qdrant: delete staged points only
+        Ingest->>Manifest: Save Failed or Cancelled status
+    else commit outcome is ambiguous
+        Ingest->>Manifest: Save Failed or Cancelled status
+        Note over Ingest,Qdrant: A later reconcile can inspect and finish cleanup using deterministic IDs.
     end
-
-    Note over Ingest,Qdrant: A failed commit request can have an ambiguous outcome; retry with the same deterministic generation to finish cleanup.

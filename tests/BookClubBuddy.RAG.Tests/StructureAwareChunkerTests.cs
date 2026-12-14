@@ -52,4 +52,25 @@ public sealed class StructureAwareChunkerTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             chunker.Chunk(document, new ChunkingOptions(4, 4), CancellationToken.None));
     }
+
+    [TestMethod]
+    public async Task Chunk_ReportsDecodedSourceRangesIncludingOverlap()
+    {
+        const string source = "# Title\r\n\r\none two three four five six seven";
+        using var file = new TemporaryTextFile(".md", source);
+        var document = await new TextBookDocumentReader(new TextNormalizer())
+            .ReadAsync(file.Path, new BookMetadata("book-1", "Title", "Author", null, null), CancellationToken.None);
+
+        var chunks = new StructureAwareChunker().Chunk(
+            document,
+            new ChunkingOptions(TargetTokens: 8, OverlapTokens: 2),
+            CancellationToken.None);
+
+        Assert.AreEqual(2, chunks.Count);
+        Assert.AreEqual(source.IndexOf("one", StringComparison.Ordinal), chunks[0].SourceStart);
+        Assert.AreEqual(source.IndexOf("five", StringComparison.Ordinal) + "five".Length, chunks[0].SourceEnd);
+        Assert.AreEqual(source.IndexOf("five", StringComparison.Ordinal), chunks[1].SourceStart);
+        Assert.AreEqual(source.IndexOf("seven", StringComparison.Ordinal) + "seven".Length, chunks[1].SourceEnd);
+        Assert.AreEqual("five six seven", chunks[1].Text);
+    }
 }

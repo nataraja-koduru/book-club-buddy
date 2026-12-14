@@ -1,5 +1,6 @@
 using BookClubBuddy.Domain.Books;
 using BookClubBuddy.RAG.Ingestion;
+using System.Text;
 
 namespace BookClubBuddy.RAG.Tests;
 
@@ -71,6 +72,39 @@ public sealed class TextBookDocumentReaderTests
         Assert.AreEqual("part-ii", document.Sections[2].ChapterId);
         Assert.AreEqual("Part II: New Ideas", document.Sections[2].ChapterTitle);
         Assert.AreEqual("Chapter 2: Next", document.Sections[2].SectionTitle);
+    }
+
+    [TestMethod]
+    public async Task ReadMarkdown_MapsNormalizedSectionCharactersToDecodedSourceOffsets()
+    {
+        const string contents = "# Title\r\n\r\nOpening 😀 paragraph.\r\n\r\n## Chapter\r\n\r\nSecond paragraph.";
+        using var file = new TemporaryTextFile(".md", contents);
+
+        var document = await _reader.ReadAsync(file.Path, Metadata(), CancellationToken.None);
+        var firstSection = document.Sections[0];
+        var sourceStart = contents.IndexOf("Opening", StringComparison.Ordinal);
+
+        Assert.AreEqual(new SourceCharacterSpan(sourceStart, sourceStart + 1), firstSection.SourceSpans![0]);
+        Assert.AreEqual(firstSection.Text.Length, firstSection.SourceSpans.Count);
+        Assert.AreEqual(contents.Length, document.SourceCharacterCount);
+        Assert.AreEqual(new FileInfo(file.Path).Length, document.SourceSizeBytes);
+    }
+
+    [TestMethod]
+    public async Task ReadMarkdown_ExcludesUtf8BomFromDecodedOffsets()
+    {
+        const string contents = "# Title\r\n\r\nOpening paragraph.";
+        using var file = new TemporaryTextFile(".md", string.Empty);
+        await File.WriteAllBytesAsync(
+            file.Path,
+            Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(contents)).ToArray());
+
+        var document = await _reader.ReadAsync(file.Path, Metadata(), CancellationToken.None);
+        var openingIndex = contents.IndexOf("Opening", StringComparison.Ordinal);
+
+        Assert.AreEqual(openingIndex, document.Sections[0].SourceSpans![0].Start);
+        Assert.AreEqual(contents.Length, document.SourceCharacterCount);
+        Assert.AreEqual(Encoding.UTF8.GetPreamble().Length + Encoding.UTF8.GetByteCount(contents), document.SourceSizeBytes);
     }
 
     [TestMethod]

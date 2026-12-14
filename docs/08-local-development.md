@@ -78,7 +78,8 @@ The ingestion console's `appsettings.json` contains local defaults:
   "Ingestion": {
     "TargetTokens": 600,
     "OverlapTokens": 75,
-    "UpsertBatchSize": 16
+    "UpsertBatchSize": 16,
+    "DirectoryPath": ".bookclubbuddy/manifests"
   }
 }
 ```
@@ -97,7 +98,17 @@ dotnet run --project src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.I
 dotnet run --project src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.Ingestion.Console.csproj -- ingest "C:\Books\example.md" --book-id example-book --title "Example Book" --author "Example Author" --genre History --book-type nonfiction
 ```
 
-The command requires `--book-id`, `--title`, and `--author`; `--genre` and `--book-type fiction|nonfiction` are optional. `--dry-run` reads, normalizes, and chunks the file without calling Ollama or Qdrant. Supported extensions are `.txt`, `.md`, and `.markdown`. An unchanged source/metadata/chunking/model generation is skipped. Ctrl+C cancels the run; failures during staging clean up staged points while preserving the previous active generation when cleanup succeeds.
+The command requires `--book-id`, `--title`, and `--author`; `--genre` and `--book-type fiction|nonfiction` are optional. `--dry-run` reports file bytes, decoded characters, and chunk IDs/ranges/counts without calling Ollama or Qdrant. Supported extensions are `.txt`, `.md`, and `.markdown`. Every run writes an expected-state JSON manifest (no book text or vectors) to the configured directory. Source ranges are 0-based, end-exclusive UTF-16 offsets into decoded source text, excluding a UTF-8 BOM.
+
+Reconcile the current source with Qdrant:
+
+```powershell
+dotnet run --project src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.Ingestion.Console.csproj -- reconcile "C:\Books\example.md" --book-id example-book --title "Example Book" --author "Example Author"
+```
+
+Reconciliation is read-only by default; `--apply` repairs the stored set and verifies it after commit. A drift report returns exit code 3 when not applied; clean reconciliation and successful repairs return 0. `--verbose` enables structured per-chunk progress after the Qdrant write is acknowledged. An unchanged and complete generation skips embedding; missing, mismatched, or unexpected points are reported and repaired when requested. Reconciliation needs Qdrant and the configured local Ollama model identity; it generates vectors only for a repair.
+
+The default manifest directory is `.bookclubbuddy/manifests` relative to the process working directory. Override it with `$env:Ingestion__DirectoryPath`.
 
 ## Debugging strategy
 
@@ -116,7 +127,8 @@ This sequence isolates failures and avoids debugging frontend, orchestration, re
 - Ollama responds and the selected models are available.
 - A dry-run reports chunks without requiring a live provider request.
 - A sample book can be ingested and re-ingested without duplicate points.
-- Qdrant collection dimensions and stored payload fields match the chosen embedding and book metadata.
+- Read-only reconciliation reports no drift for a complete ingestion; controlled missing/extra/hash mismatch cases are reported, then repaired with `--apply`.
+- Qdrant collection dimensions and stored payload fields, source spans, and character counts match the chosen embedding and book metadata.
 - A query retrieves expected chunks (once retrieval is implemented).
 
 Console chat, retrieval, and safety smoke tests are future work because those capabilities are not implemented yet.

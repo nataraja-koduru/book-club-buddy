@@ -55,6 +55,14 @@ dotnet run --project src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.I
 
 Add `--dry-run` to read and chunk the source without generating embeddings or writing to Qdrant. See [Local development](docs/08-local-development.md) for configuration and test commands.
 
+Compare the current disk source with Qdrant (read-only by default):
+
+```powershell
+dotnet run --project src/Console/BookClubBuddy.Ingestion.Console/BookClubBuddy.Ingestion.Console.csproj -- reconcile "C:\Books\example.md" --book-id example-book --title "Example Book" --author "Example Author"
+```
+
+Add `--apply` to repair missing, mismatched, or unexpected chunks. Use `--verbose` on either command to see structured per-chunk staging progress. Every run writes an expected-state JSON manifest under `.bookclubbuddy/manifests` by default; override this with `Ingestion__DirectoryPath`.
+
 ## Documentation conventions
 
 These documents describe the intended baseline architecture, not immutable requirements. Update them through normal Git commits or pull requests as implementation decisions evolve. Record consequential changes in `docs/11-architecture-decisions.md`.

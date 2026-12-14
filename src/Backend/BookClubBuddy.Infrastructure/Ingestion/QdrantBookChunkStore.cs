@@ -18,6 +18,39 @@ public sealed class QdrantBookChunkStore(
     private const string ActiveState = "active";
     private const string StagedState = "staged";
 
+    public async Task<IReadOnlyList<StoredBookChunk>> GetBookChunksAsync(
+        string bookId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        var collectionName = options.Value.CollectionName;
+        if (!await client.CollectionExistsAsync(collectionName, cancellationToken).ConfigureAwait(false))
+        {
+            return [];
+        }
+
+        var chunks = new List<StoredBookChunk>();
+        PointId? offset = null;
+        do
+        {
+            var response = await client.ScrollAsync(
+                collectionName,
+                filter: new Filter { Must = { KeywordEquals(BookIdField, bookId) } },
+                limit: 256,
+                offset: offset,
+                payloadSelector: true,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            chunks.AddRange(response.Result.Select(ParseStoredChunk));
+            offset = response.NextPageOffset.PointIdOptionsCase == PointId.PointIdOptionsOneofCase.None
+                ? null
+                : response.NextPageOffset;
+        }
+        while (offset is not null);
+
+        return chunks;
+    }
+
     public async Task<string?> GetActiveGenerationFingerprintAsync(
         string bookId,
         CancellationToken cancellationToken)
@@ -46,6 +79,38 @@ public sealed class QdrantBookChunkStore(
                point.Payload.TryGetValue("generation_fingerprint", out var fingerprint)
             ? fingerprint.StringValue
             : null;
+    }
+
+    public async Task DeleteUnexpectedPointsAsync(
+        string bookId,
+        string generationId,
+        IReadOnlyList<string> expectedChunkIds,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(generationId);
+        ArgumentNullException.ThrowIfNull(expectedChunkIds);
+
+        var expectedIds = expectedChunkIds.ToHashSet(StringComparer.Ordinal);
+        var points = await GetBookChunksAsync(bookId, cancellationToken).ConfigureAwait(false);
+        var unexpectedIds = points
+            .Where(chunk =>
+                chunk.GenerationId.Equals(generationId, StringComparison.Ordinal) &&
+                (!expectedIds.Contains(chunk.ChunkId) ||
+                 chunk.PointId != CreatePointId(bookId, generationId, chunk.ChunkId)))
+            .Select(static chunk => chunk.PointId)
+            .Distinct()
+            .ToArray();
+        if (unexpectedIds.Length == 0)
+        {
+            return;
+        }
+
+        await client.DeleteAsync(
+            options.Value.CollectionName,
+            unexpectedIds,
+            wait: true,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     public async Task StageBatchAsync(
@@ -197,7 +262,62 @@ public sealed class QdrantBookChunkStore(
         AddOptionalPayload(point.Payload, "section_title", chunk.SectionTitle);
         AddOptionalPayload(point.Payload, "page_start", chunk.PageStart);
         AddOptionalPayload(point.Payload, "page_end", chunk.PageEnd);
+        AddOptionalPayload(point.Payload, "source_start", chunk.SourceStart);
+        AddOptionalPayload(point.Payload, "source_end", chunk.SourceEnd);
+        point.Payload["character_count"] = chunk.Text.Length;
         return point;
+    }
+
+    private static StoredBookChunk ParseStoredChunk(RetrievedPoint point)
+    {
+        if (!point.Id.HasUuid || !Guid.TryParse(point.Id.Uuid, out var pointId))
+        {
+            throw new InvalidDataException("A book chunk in Qdrant has an unsupported point ID; expected a UUID.");
+        }
+
+        var payload = point.Payload;
+        return new StoredBookChunk(
+            pointId,
+            GetString(payload, "title"),
+            GetString(payload, "author"),
+            GetOptionalString(payload, "genre"),
+            GetOptionalString(payload, "book_type"),
+            GetString(payload, "chunk_id"),
+            GetInt32(payload, "chunk_index") ?? -1,
+            GetString(payload, "content_hash"),
+            GetInt32(payload, "source_start"),
+            GetInt32(payload, "source_end"),
+            GetInt32(payload, "character_count"),
+            GetOptionalString(payload, "chapter_id"),
+            GetOptionalString(payload, "chapter_title"),
+            GetOptionalString(payload, "section_title"),
+            GetInt32(payload, "page_start"),
+            GetInt32(payload, "page_end"),
+            GetString(payload, GenerationIdField),
+            GetString(payload, "generation_fingerprint"),
+            GetString(payload, GenerationStateField),
+            GetString(payload, "embedding_model"),
+            GetString(payload, "embedding_version"));
+    }
+
+    private static string GetString(IDictionary<string, Value> payload, string key) =>
+        payload.TryGetValue(key, out var value) ? value.StringValue : string.Empty;
+
+    private static string? GetOptionalString(IDictionary<string, Value> payload, string key) =>
+        payload.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value.StringValue)
+            ? value.StringValue
+            : null;
+
+    private static int? GetInt32(IDictionary<string, Value> payload, string key)
+    {
+        if (!payload.TryGetValue(key, out var value) ||
+            value.KindCase != Value.KindOneofCase.IntegerValue ||
+            value.IntegerValue is < int.MinValue or > int.MaxValue)
+        {
+            return null;
+        }
+
+        return (int)value.IntegerValue;
     }
 
     private static void AddOptionalPayload(IDictionary<string, Value> payload, string key, string? value)

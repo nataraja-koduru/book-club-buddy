@@ -28,6 +28,14 @@ public static class IngestionInfrastructureExtensions
             .Validate(options => !string.IsNullOrWhiteSpace(options.CollectionName), "Qdrant:CollectionName is required.")
             .ValidateOnStart();
 
+        services
+            .AddOptions<IngestionManifestOptions>()
+            .Bind(configuration.GetSection(IngestionManifestOptions.SectionName))
+            .Validate(options => !string.IsNullOrWhiteSpace(options.DirectoryPath),
+                "Ingestion:DirectoryPath for manifests must not be empty.")
+            .ValidateOnStart();
+
+        services.AddSingleton<IIngestionManifestStore, FileIngestionManifestStore>();
         services.AddSingleton<IOllamaApiClient>(serviceProvider =>
         {
             var options = serviceProvider.GetRequiredService<IOptions<OllamaOptions>>().Value;

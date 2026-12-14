@@ -42,45 +42,51 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
             throw new InvalidDataException($"The file '{path}' is not valid text.", exception);
         }
 
-        var normalized = normalizer.Normalize(decoded);
-        if (string.IsNullOrWhiteSpace(normalized))
+        var normalized = normalizer.NormalizeWithSourceSpans(decoded);
+        if (string.IsNullOrWhiteSpace(normalized.Text))
         {
             throw new InvalidDataException("The source document contains no text after normalization.");
         }
 
         var sections = extension.Equals(".txt", StringComparison.OrdinalIgnoreCase)
-            ? ReadTextSections(normalized)
-            : ReadMarkdownSections(normalized);
+            ? ReadTextSections(normalized.Text, normalized.SourceSpans)
+            : ReadMarkdownSections(normalized.Text, normalized.SourceSpans);
 
         return new BookDocument(
             metadata,
             Path.GetFullPath(path),
             Convert.ToHexStringLower(SHA256.HashData(bytes)),
-            sections);
+            sections,
+            bytes.LongLength,
+            decoded.Length);
     }
 
-    private static IReadOnlyList<DocumentSection> ReadTextSections(string text)
+    private static IReadOnlyList<DocumentSection> ReadTextSections(
+        string text,
+        IReadOnlyList<SourceCharacterSpan> sourceSpans)
     {
         var sections = new List<DocumentSection>();
-        var currentLines = new List<string>();
+        var lines = GetLines(text);
+        var currentStart = -1;
+        var currentEnd = 0;
         string? chapterId = null;
         string? chapterTitle = null;
         string? sectionTitle = null;
 
         void Flush()
         {
-            var body = string.Join('\n', currentLines).Trim();
-            if (body.Length > 0)
+            if (currentStart >= 0)
             {
-                sections.Add(new DocumentSection(body, chapterId, chapterTitle, sectionTitle));
+                AddSection(text, sourceSpans, currentStart, currentEnd, chapterId, chapterTitle, sectionTitle, sections);
             }
 
-            currentLines.Clear();
+            currentStart = -1;
+            currentEnd = 0;
         }
 
-        foreach (var line in text.Split('\n'))
+        foreach (var line in lines)
         {
-            var match = PlainTextHeadingRegex().Match(line);
+            var match = PlainTextHeadingRegex().Match(line.Text);
             if (match.Success)
             {
                 Flush();
@@ -110,16 +116,23 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
                 continue;
             }
 
-            currentLines.Add(line);
+            if (currentStart < 0)
+            {
+                currentStart = line.Start;
+            }
+
+            currentEnd = line.End;
         }
 
         Flush();
         return sections;
     }
 
-    private static IReadOnlyList<DocumentSection> ReadMarkdownSections(string text)
+    private static IReadOnlyList<DocumentSection> ReadMarkdownSections(
+        string text,
+        IReadOnlyList<SourceCharacterSpan> sourceSpans)
     {
-        var lines = text.Split('\n');
+        var lines = GetLines(text);
         var document = Markdown.Parse(text);
         var headings = new List<HeadingInfo>();
         CollectHeadings(document, lines, headings);
@@ -127,7 +140,7 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
 
         if (headings.Count == 0)
         {
-            return [new DocumentSection(text)];
+            return [CreateSection(text, sourceSpans, 0, text.Length, null, null, null)];
         }
 
         var sections = new List<DocumentSection>();
@@ -138,7 +151,16 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
 
         foreach (var heading in headings)
         {
-            AddSection(lines, cursor, heading.StartLine, currentChapterId, currentChapterTitle, currentSectionTitle, sections);
+            AddSection(
+                text,
+                sourceSpans,
+                lines,
+                cursor,
+                heading.StartLine,
+                currentChapterId,
+                currentChapterTitle,
+                currentSectionTitle,
+                sections);
 
             if (heading.Level == 1)
             {
@@ -154,13 +176,22 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
             cursor = heading.EndLine + 1;
         }
 
-        AddSection(lines, cursor, lines.Length, currentChapterId, currentChapterTitle, currentSectionTitle, sections);
+        AddSection(
+            text,
+            sourceSpans,
+            lines,
+            cursor,
+            lines.Count,
+            currentChapterId,
+            currentChapterTitle,
+            currentSectionTitle,
+            sections);
         return sections;
     }
 
     private static void CollectHeadings(
         ContainerBlock container,
-        IReadOnlyList<string> sourceLines,
+        IReadOnlyList<SourceLine> sourceLines,
         ICollection<HeadingInfo> headings)
     {
         foreach (var block in container)
@@ -169,7 +200,7 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
                 heading.Line >= 0 &&
                 heading.Line < sourceLines.Count)
             {
-                var title = CleanMarkdownHeading(sourceLines[heading.Line]);
+                var title = CleanMarkdownHeading(sourceLines[heading.Line].Text);
                 if (title.Length > 0)
                 {
                     var endLine = heading.Line + (heading.IsSetext ? 1 : 0);
@@ -193,7 +224,9 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
     }
 
     private static void AddSection(
-        IReadOnlyList<string> lines,
+        string text,
+        IReadOnlyList<SourceCharacterSpan> sourceSpans,
+        IReadOnlyList<SourceLine> lines,
         int start,
         int endExclusive,
         string? chapterId,
@@ -203,11 +236,83 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
     {
         start = Math.Clamp(start, 0, lines.Count);
         endExclusive = Math.Clamp(endExclusive, start, lines.Count);
-        var body = string.Join('\n', lines.Skip(start).Take(endExclusive - start)).Trim();
-        if (body.Length > 0)
+        if (start < endExclusive)
         {
-            sections.Add(new DocumentSection(body, chapterId, chapterTitle, sectionTitle));
+            AddSection(
+                text,
+                sourceSpans,
+                lines[start].Start,
+                lines[endExclusive - 1].End,
+                chapterId,
+                chapterTitle,
+                sectionTitle,
+                sections);
         }
+    }
+
+    private static void AddSection(
+        string text,
+        IReadOnlyList<SourceCharacterSpan> sourceSpans,
+        int start,
+        int end,
+        string? chapterId,
+        string? chapterTitle,
+        string? sectionTitle,
+        ICollection<DocumentSection> sections)
+    {
+        var section = CreateSection(text, sourceSpans, start, end, chapterId, chapterTitle, sectionTitle);
+        if (section.Text.Length > 0)
+        {
+            sections.Add(section);
+        }
+    }
+
+    private static DocumentSection CreateSection(
+        string text,
+        IReadOnlyList<SourceCharacterSpan> sourceSpans,
+        int start,
+        int end,
+        string? chapterId,
+        string? chapterTitle,
+        string? sectionTitle)
+    {
+        start = Math.Clamp(start, 0, text.Length);
+        end = Math.Clamp(end, start, text.Length);
+        while (start < end && char.IsWhiteSpace(text[start]))
+        {
+            start++;
+        }
+
+        while (end > start && char.IsWhiteSpace(text[end - 1]))
+        {
+            end--;
+        }
+
+        return new DocumentSection(
+            text[start..end],
+            chapterId,
+            chapterTitle,
+            sectionTitle,
+            SourceSpans: sourceSpans.Skip(start).Take(end - start).ToArray());
+    }
+
+    private static IReadOnlyList<SourceLine> GetLines(string text)
+    {
+        var lines = new List<SourceLine>();
+        var start = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] != '\n')
+            {
+                continue;
+            }
+
+            lines.Add(new SourceLine(text[start..index], start, index));
+            start = index + 1;
+        }
+
+        lines.Add(new SourceLine(text[start..], start, text.Length));
+        return lines;
     }
 
     private static string Slugify(string value)
@@ -229,6 +334,8 @@ public sealed partial class TextBookDocumentReader(TextNormalizer normalizer) : 
 
     [GeneratedRegex(@"[^a-z0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex NonSlugCharactersRegex();
+
+    private sealed record SourceLine(string Text, int Start, int End);
 
     private sealed record HeadingInfo(int StartLine, int EndLine, int Level, string Title);
 }

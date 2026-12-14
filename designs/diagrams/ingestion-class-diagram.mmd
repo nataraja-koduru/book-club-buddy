@@ -18,6 +18,8 @@ classDiagram
             +BookMetadata Metadata
             +string SourcePath
             +string SourceHash
+            +long SourceSizeBytes
+            +int SourceCharacterCount
             +IReadOnlyList~DocumentSection~ Sections
         }
         class DocumentSection {
@@ -26,7 +28,12 @@ classDiagram
             +string SectionTitle
             +int PageStart
             +int PageEnd
+            +IReadOnlyList~SourceCharacterSpan~ SourceSpans
             +string Text
+        }
+        class SourceCharacterSpan {
+            +int Start
+            +int End
         }
         class BookChunk {
             +BookMetadata Book
@@ -39,6 +46,8 @@ classDiagram
             +string SectionTitle
             +int PageStart
             +int PageEnd
+            +int SourceStart
+            +int SourceEnd
         }
         BookDocument --> BookMetadata
         BookDocument *-- DocumentSection
@@ -57,6 +66,10 @@ classDiagram
             +int EmbeddedCount
             +string GenerationId
             +TimeSpan Elapsed
+            +long SourceSizeBytes
+            +int SourceCharacterCount
+            +string ManifestPath
+            +BookReconciliationReport Reconciliation
         }
         class IIngestBook {
             <<interface>>
@@ -85,10 +98,50 @@ classDiagram
         }
         class IBookChunkStore {
             <<interface>>
+            +GetBookChunksAsync(bookId, cancellationToken) Task~StoredBookChunk[]~
             +GetActiveGenerationFingerprintAsync(bookId, cancellationToken) Task~string~
+            +DeletePointsAsync(pointIds, cancellationToken) Task
             +StageBatchAsync(bookId, generationId, fingerprint, batch, cancellationToken) Task
             +CommitGenerationAsync(bookId, generationId, cancellationToken) Task
             +AbandonGenerationAsync(bookId, generationId, cancellationToken) Task
+        }
+        class IIngestionManifestStore {
+            <<interface>>
+            +SaveAsync(manifest, cancellationToken) Task~string~
+        }
+        class IReconcileBook {
+            <<interface>>
+            +ExecuteAsync(request, cancellationToken) Task~IngestBookResult~
+        }
+        class IngestionManifest {
+            +Guid RunId
+            +IngestionRunStatus Status
+            +string SourceHash
+            +string GenerationFingerprint
+            +IReadOnlyList~IngestionChunkManifestEntry~ ExpectedChunks
+        }
+        class IngestionChunkManifestEntry {
+            +string ChunkId
+            +int ChunkIndex
+            +int SourceStart
+            +int SourceEnd
+            +int CharacterCount
+            +string ContentHash
+        }
+        class StoredBookChunk {
+            +Guid PointId
+            +string ChunkId
+            +int ChunkIndex
+            +string ContentHash
+            +string GenerationState
+        }
+        class BookReconciliationReport {
+            +int ExpectedChunkCount
+            +int ActualActiveChunkCount
+            +int MissingChunkCount
+            +int UnexpectedChunkCount
+            +int MismatchedChunkCount
+            +int NonActiveChunkCount
         }
         class GeneratedEmbedding {
             +ReadOnlyMemory~float~ Vector
@@ -107,6 +160,10 @@ classDiagram
         IEmbeddingGenerator ..> GeneratedEmbedding
         IEmbeddingGenerator ..> EmbeddingModelIdentity
         IBookChunkStore ..> EmbeddedBookChunk
+        IBookChunkStore ..> StoredBookChunk
+        IIngestionManifestStore ..> IngestionManifest
+        IReconcileBook ..> BookReconciliationReport
+        IngestionManifest *-- IngestionChunkManifestEntry
     }
 
     namespace RAG_BookClubBuddy_RAG {
@@ -115,7 +172,11 @@ classDiagram
             -IChunker chunker
             -IEmbeddingGenerator embeddings
             -IBookChunkStore store
+            -IIngestionManifestStore manifests
             +ExecuteAsync(request, cancellationToken) Task~IngestBookResult~
+        }
+        class BookChunkReconciler {
+            +Compare(expected, stored, fingerprint, model) BookReconciliationReport
         }
         class TextBookDocumentReader {
             +ReadAsync(path, metadata, cancellationToken) Task~BookDocument~
@@ -130,6 +191,7 @@ classDiagram
             +Create(document, options, model, version) string
         }
         BookIngestionService ..|> IIngestBook
+        BookIngestionService ..|> IReconcileBook
         TextBookDocumentReader ..|> IBookDocumentReader
         StructureAwareChunker ..|> IChunker
         BookIngestionService --> TextBookDocumentReader
@@ -138,6 +200,8 @@ classDiagram
         BookIngestionService --> IngestionFingerprint
         BookIngestionService --> IEmbeddingGenerator
         BookIngestionService --> IBookChunkStore
+        BookIngestionService --> IIngestionManifestStore
+        BookIngestionService --> BookChunkReconciler
     }
 
     namespace Infrastructure_BookClubBuddy_Infrastructure {
@@ -148,10 +212,18 @@ classDiagram
         }
         class QdrantBookChunkStore {
             -QdrantClient client
+            +GetBookChunksAsync(bookId, cancellationToken) Task~StoredBookChunk[]~
             +GetActiveGenerationFingerprintAsync(bookId, cancellationToken) Task~string~
+            +DeletePointsAsync(pointIds, cancellationToken) Task
             +StageBatchAsync(bookId, generationId, fingerprint, batch, cancellationToken) Task
             +CommitGenerationAsync(bookId, generationId, cancellationToken) Task
             +AbandonGenerationAsync(bookId, generationId, cancellationToken) Task
+        }
+        class FileIngestionManifestStore {
+            +SaveAsync(manifest, cancellationToken) Task~string~
+        }
+        class IngestionManifestOptions {
+            +string DirectoryPath
         }
         class OllamaOptions {
             +Uri BaseUrl
@@ -164,6 +236,8 @@ classDiagram
         }
         OllamaEmbeddingGenerator ..|> IEmbeddingGenerator
         QdrantBookChunkStore ..|> IBookChunkStore
+        FileIngestionManifestStore ..|> IIngestionManifestStore
+        FileIngestionManifestStore --> IngestionManifestOptions
         OllamaEmbeddingGenerator --> OllamaOptions
         QdrantBookChunkStore --> QdrantOptions
     }
@@ -175,8 +249,13 @@ classDiagram
         class IngestCommand {
             +Create(execute) Command
         }
+        class ReconcileCommand {
+            +Create(execute) Command
+        }
         Program --> IngestCommand
+        Program --> ReconcileCommand
         Program --> IIngestBook
+        Program --> IReconcileBook
         IngestCommand ..> IngestBookRequest
     }
 

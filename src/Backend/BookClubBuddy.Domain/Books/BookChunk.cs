@@ -10,4 +10,6 @@ public sealed record BookChunk(
     string? ChapterTitle,
     string? SectionTitle,
     int? PageStart,
-    int? PageEnd);
+    int? PageEnd,
+    int? SourceStart = null,
+    int? SourceEnd = null);

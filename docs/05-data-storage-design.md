@@ -59,6 +59,9 @@ Illustrative payload:
   "page_end": 74,
   "chunk_id": "book-001-ch04-0007",
   "chunk_index": 7,
+  "source_start": 1234,
+  "source_end": 2456,
+  "character_count": 1180,
   "text": "Text of the indexed passage...",
   "content_hash": "sha256:...",
   "embedding_model": "configured-embedding-model",
@@ -72,6 +75,8 @@ Illustrative payload:
 
 The local TXT/Markdown ingestion adapter writes these fields to the `book_chunks` collection; optional metadata such as `genre`, `book_type`, chapter/section, and page bounds is omitted when unavailable. The adapter uses the Ollama model name and digest for `embedding_model` / `embedding_version`. `generation_state` is `staged` while batches are being written and becomes `active` at commit. `committed_at` is set during commit. The current reader does not invent page metadata.
 
+`source_start` and `source_end` are 0-based, end-exclusive UTF-16 code-unit offsets into the decoded source string, excluding a UTF-8 BOM. `character_count` is the .NET string length of the normalized chunk text. These fields are persisted both in Qdrant and in the per-run expected-state manifest.
+
 ## Vector index configuration
 
 - Choose vector dimensions from the actual embedding model; do not hardcode an assumed dimension.
@@ -83,6 +88,8 @@ The local TXT/Markdown ingestion adapter writes these fields to the `book_chunks
 Collection vector size is obtained from the first generated embedding and checked against any existing collection. The initial distance metric is cosine. Reusing an existing collection with a different vector size fails explicitly.
 
 Generation writes are idempotent through deterministic point IDs. The adapter stages all points before commit, then marks the new generation active and deletes superseded generations. Qdrant does not provide a transaction across these operations; a failed commit call may have an ambiguous outcome. Retrying the same ingestion reuses the generation's deterministic point IDs and can finish cleanup.
+
+The local JSON ingestion manifests are run artifacts, not a second vector/catalog database. They contain expected chunk identities and metadata, source hashes and sizes, and run status, but never book text or vectors. The configurable default `.bookclubbuddy/manifests` directory is ignored by Git. Reconciliation paginates Qdrant points by `book_id`, compares them with the current source-derived chunk set, and can explicitly repair point-level drift without adding relational storage.
 
 ## Azure AI Search alternative
 

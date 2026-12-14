@@ -6,4 +6,5 @@ public sealed record DocumentSection(
     string? ChapterTitle = null,
     string? SectionTitle = null,
     int? PageStart = null,
-    int? PageEnd = null);
+    int? PageEnd = null,
+    IReadOnlyList<SourceCharacterSpan>? SourceSpans = null);

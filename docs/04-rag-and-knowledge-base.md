@@ -99,9 +99,19 @@ The current TXT/Markdown reader records no page locations because these formats 
 
 When content or chunking rules change, replace the book generation rather than mixing stale chunks into the active set.
 
+## Source reconciliation and manifests
+
+Each ingest, dry-run, or reconciliation run writes a versioned JSON manifest before provider writes. It records source path/hash/size/decoded character count, metadata, chunking and embedding identity, expected chunk IDs and hashes, section metadata, and run status. It deliberately omits chunk text and vectors. Manifests default to `.bookclubbuddy/manifests` under the current working directory and are Git-ignored; configure another path with `Ingestion:DirectoryPath`.
+
+Chunk source offsets are 0-based, end-exclusive UTF-16 code-unit offsets into the decoded source string (the UTF-8 BOM, if present, is excluded). Normalization retains a source-span map so CRLF conversion, whitespace cleanup, Markdown headings, and chunk overlap still point back to the source. `character_count` is the .NET string length of the normalized chunk text.
+
+Run `reconcile <path> --book-id <id> --title <title> --author <author>` to compare expected chunks from the current disk file with all Qdrant points for the book. The default is read-only and exits with code 3 when drift is found. `--apply` stages repairs, removes unexpected points and stale generations, commits, then verifies the resulting set. Normal ingestion performs the same consistency check before returning `Unchanged`, so a matching fingerprint cannot hide missing or corrupt points. Reconciliation resolves the local embedding model identity but only generates vectors when repair is needed.
+
+After each acknowledged Qdrant batch, structured debug events report each chunk's run/book/generation IDs, index, source range, character count, and content hash. `--verbose` enables those events; chunk text is never included.
+
 ## Local implementation and tests
 
-`BookClubBuddy.Ingestion.Console` composes the reader, chunker, Ollama embedding adapter, and Qdrant store without depending on the Agent or Web API. `--dry-run` reports chunk counts without provider calls. RAG unit tests use fakes; Qdrant adapter tests use an isolated Testcontainers instance and fixed vectors. See [Local development](08-local-development.md) for setup and commands.
+`BookClubBuddy.Ingestion.Console` composes the reader, chunker, Ollama embedding adapter, manifest store, and Qdrant store without depending on the Agent or Web API. `--dry-run` reports file bytes, decoded characters, and each expected chunk without provider calls. RAG unit tests use fakes; Qdrant adapter tests use an isolated Testcontainers instance and fixed vectors. See [Local development](08-local-development.md) for setup and commands.
 
 ## Evaluation
 

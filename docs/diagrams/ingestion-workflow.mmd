@@ -2,17 +2,23 @@ flowchart TD
     A[TXT or Markdown file] --> B[CLI validates path and book metadata]
     B --> C[Read UTF-8 and normalize text]
     C --> D[Parse Markdown headings or TXT Chapter/Part headings]
-    D --> E[Structure-aware chunking and stable chunk hashes]
-    E --> F{Dry run?}
-    F -- Yes --> G[Report chunk count and exit]
-    F -- No --> H[Read Ollama model identity]
-    H --> I[Compute generation fingerprint]
-    I --> J{Fingerprint already active?}
-    J -- Yes --> K[Reconcile old generations and report unchanged]
-    J -- No --> L[Generate embeddings in bounded batches]
-    L --> M[Upsert deterministic Qdrant points as staged]
-    M --> N{All batches staged?}
-    N -- No --> O[Delete staged generation and report failure]
-    N -- Yes --> P[Mark generation active]
-    P --> Q[Delete superseded generations]
-    Q --> R[Report committed chunk counts]
+    D --> E[Structure-aware chunks, source spans, hashes]
+    E --> F[Write run manifest with expected chunks]
+    F --> G{Dry run?}
+    G -- Yes --> H[Report source stats and chunk list]
+    G -- No --> I[Read Ollama model identity]
+    I --> J[Compute generation fingerprint]
+    J --> K[Paginate Qdrant points for book]
+    K --> L[Compare expected chunks with stored state]
+    L --> M{Reconcile report-only?}
+    M -- Yes --> N[Report clean or drift; keep Qdrant unchanged]
+    M -- No --> O{Expected set already complete?}
+    O -- Yes --> P[Report unchanged]
+    O -- No --> Q[Embed missing or mismatched chunks]
+    Q --> R[Upsert deterministic Qdrant points as staged]
+    R --> S[Emit per-chunk structured debug events]
+    S --> T{All batches staged?}
+    T -- No --> U[Delete staged generation and report failure]
+    T -- Yes --> V[Activate generation and delete stale points]
+    V --> W[Verify exact expected set]
+    W --> X[Finalize run manifest and report result]

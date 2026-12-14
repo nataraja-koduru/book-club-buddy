@@ -27,6 +27,10 @@ public sealed class IngestCommand
         {
             Description = "Read and chunk the source without embedding or writing to Qdrant."
         };
+        var verboseOption = new Option<bool>("--verbose")
+        {
+            Description = "Show structured per-chunk progress after Qdrant writes."
+        };
 
         command.Arguments.Add(pathArgument);
         command.Options.Add(bookIdOption);
@@ -35,6 +39,7 @@ public sealed class IngestCommand
         command.Options.Add(genreOption);
         command.Options.Add(bookTypeOption);
         command.Options.Add(dryRunOption);
+        command.Options.Add(verboseOption);
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -75,7 +80,11 @@ public sealed class IngestCommand
             }
 
             return await execute(
-                new IngestBookRequest(sourcePath.FullName, metadata, parseResult.GetValue(dryRunOption)),
+                new IngestBookRequest(
+                    sourcePath.FullName,
+                    metadata,
+                    parseResult.GetValue(dryRunOption),
+                    parseResult.GetValue(verboseOption)),
                 cancellationToken).ConfigureAwait(false);
         });
 

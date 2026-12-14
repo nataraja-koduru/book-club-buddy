@@ -64,6 +64,8 @@ public sealed partial class StructureAwareChunker : IChunker
             if (text.Length > 0)
             {
                 var index = chunks.Count;
+                var firstWord = current[0].Words[0];
+                var lastWord = current[^1].Words[^1];
                 chunks.Add(new BookChunk(
                     book,
                     $"{book.BookId}:{index:D6}",
@@ -74,52 +76,91 @@ public sealed partial class StructureAwareChunker : IChunker
                     section.ChapterTitle,
                     section.SectionTitle,
                     section.PageStart,
-                    section.PageEnd));
+                    section.PageEnd,
+                    firstWord.SourceStart,
+                    lastWord.SourceEnd));
             }
         }
 
-        foreach (var paragraph in ParagraphRegex().Split(section.Text).Where(static paragraph => !string.IsNullOrWhiteSpace(paragraph)))
+        var paragraphStart = 0;
+        foreach (Match separator in ParagraphRegex().Matches(section.Text))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var sentenceUnits = SplitIntoUnits(paragraph, maxNewWords);
-            var firstUnitInParagraph = true;
-            foreach (var unit in sentenceUnits)
-            {
-                if (currentWordCount > 0 && currentWordCount + unit.WordCount > targetWords)
-                {
-                    var previous = current.ToArray();
-                    Flush();
-                    current.Clear();
-                    current.AddRange(GetOverlap(previous, overlapWords));
-                    currentWordCount = current.Sum(static piece => piece.WordCount);
-                }
-
-                var separator = current.Count == 0
-                    ? string.Empty
-                    : firstUnitInParagraph ? "\n\n" : " ";
-                current.Add(new TextPiece(unit.Text, unit.WordCount, separator));
-                currentWordCount += unit.WordCount;
-                firstUnitInParagraph = false;
-            }
+            AddParagraph(paragraphStart, separator.Index);
+            paragraphStart = separator.Index + separator.Length;
         }
 
+        AddParagraph(paragraphStart, section.Text.Length);
         Flush();
+
+        void AddParagraph(int start, int end)
+        {
+            while (start < end && char.IsWhiteSpace(section.Text[start]))
+            {
+                start++;
+            }
+
+            while (end > start && char.IsWhiteSpace(section.Text[end - 1]))
+            {
+                end--;
+            }
+
+            if (start == end)
+            {
+                return;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var paragraphText = section.Text[start..end];
+            var sentenceStart = 0;
+            foreach (Match separator in SentenceBoundaryRegex().Matches(paragraphText))
+            {
+                AddSentence(start + sentenceStart, start + separator.Index);
+                sentenceStart = separator.Index + separator.Length;
+            }
+
+            AddSentence(start + sentenceStart, end);
+
+            void AddSentence(int sentenceStartIndex, int sentenceEndIndex)
+            {
+                var sentenceText = section.Text[sentenceStartIndex..sentenceEndIndex];
+                var words = WordRegex().Matches(sentenceText)
+                    .Select(match => CreateWord(section, match, sentenceStartIndex))
+                    .ToArray();
+                for (var offset = 0; offset < words.Length; offset += maxNewWords)
+                {
+                    var unitWords = words.Skip(offset).Take(maxNewWords).ToArray();
+                    var unit = new TextPiece(unitWords, string.Empty);
+                    if (currentWordCount > 0 && currentWordCount + unit.WordCount > targetWords)
+                    {
+                        var previous = current.ToArray();
+                        Flush();
+                        current.Clear();
+                        current.AddRange(GetOverlap(previous, overlapWords));
+                        currentWordCount = current.Sum(static piece => piece.WordCount);
+                    }
+
+                    var separator = current.Count == 0
+                        ? string.Empty
+                        : offset == 0 && sentenceStartIndex == start ? "\n\n" : " ";
+                    current.Add(unit with { Separator = separator });
+                    currentWordCount += unit.WordCount;
+                }
+            }
+        }
     }
 
-    private static IReadOnlyList<TextPiece> SplitIntoUnits(string paragraph, int targetWords)
+    private static WordSpan CreateWord(DocumentSection section, Match match, int baseOffset)
     {
-        var result = new List<TextPiece>();
-        foreach (var sentence in SentenceBoundaryRegex().Split(paragraph.Trim()).Where(static sentence => sentence.Length > 0))
+        var sourceSpans = section.SourceSpans;
+        if (sourceSpans is null || sourceSpans.Count != section.Text.Length)
         {
-            var words = WhitespaceRegex().Split(sentence.Trim()).Where(static word => word.Length > 0).ToArray();
-            for (var start = 0; start < words.Length; start += targetWords)
-            {
-                var slice = words.Skip(start).Take(targetWords).ToArray();
-                result.Add(new TextPiece(string.Join(' ', slice), slice.Length, string.Empty));
-            }
+            return new WordSpan(match.Value, null, null);
         }
 
-        return result;
+        var sourceStartIndex = baseOffset + match.Index;
+        var firstSpan = sourceSpans[sourceStartIndex];
+        var lastSpan = sourceSpans[sourceStartIndex + match.Length - 1];
+        return new WordSpan(match.Value, firstSpan.Start, lastSpan.End);
     }
 
     private static IReadOnlyList<TextPiece> GetOverlap(IReadOnlyList<TextPiece> previous, int overlapWords)
@@ -133,10 +174,9 @@ public sealed partial class StructureAwareChunker : IChunker
         var remaining = overlapWords;
         for (var index = previous.Count - 1; index >= 0 && remaining > 0; index--)
         {
-            var words = WhitespaceRegex().Split(previous[index].Text).Where(static word => word.Length > 0).ToArray();
-            var take = Math.Min(remaining, words.Length);
-            var text = string.Join(' ', words.Skip(words.Length - take));
-            result.AddFirst(new TextPiece(text, take, " "));
+            var words = previous[index].Words;
+            var take = Math.Min(remaining, words.Count);
+            result.AddFirst(new TextPiece(words.Skip(words.Count - take).ToArray(), " "));
             remaining -= take;
         }
 
@@ -149,8 +189,15 @@ public sealed partial class StructureAwareChunker : IChunker
     [GeneratedRegex(@"(?<=[.!?])\s+", RegexOptions.CultureInvariant)]
     private static partial Regex SentenceBoundaryRegex();
 
-    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
-    private static partial Regex WhitespaceRegex();
+    [GeneratedRegex(@"\S+", RegexOptions.CultureInvariant)]
+    private static partial Regex WordRegex();
 
-    private sealed record TextPiece(string Text, int WordCount, string Separator);
+    private sealed record WordSpan(string Text, int? SourceStart, int? SourceEnd);
+
+    private sealed record TextPiece(IReadOnlyList<WordSpan> Words, string Separator)
+    {
+        public int WordCount => Words.Count;
+
+        public string Text => string.Join(' ', Words.Select(static word => word.Text));
+    }
 }
